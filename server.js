@@ -48,24 +48,25 @@ let verificationCodes = {}; // { email: code }
 // ------------------------
 app.post("/register", async (req, res) => {
   const { name, email, password } = req.body;
+
   if (!name || !email || !password)
     return res.status(400).json({ error: "All fields are required" });
 
   try {
-    // Check if email already exists
     const existingUser = await User.findOne({ email });
     if (existingUser)
       return res.status(400).json({ error: "Email already registered" });
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Save user as not verified yet
-    const user = await User.create({ name, email, password: hashedPassword, verified: false });
+    const code = Math.floor(100000 + Math.random() * 900000);
 
-    // Send verification code
-    const code = Math.floor(100000 + Math.random() * 900000); // 6-digit code
-    verificationCodes[email] = code;
+    verificationCodes[email] = {
+      code,
+      name,
+      email,
+      password: hashedPassword
+    };
 
     await transporter.sendMail({
       from: '"BitExchange" <jeffmart111111@gmail.com>',
@@ -88,15 +89,28 @@ app.post("/register", async (req, res) => {
 app.post("/verify-code", async (req, res) => {
   const { email, code } = req.body;
 
-  if (verificationCodes[email] && Number(code) === verificationCodes[email]) {
-    delete verificationCodes[email]; // code used
+  const record = verificationCodes[email];
 
-    // Mark user as verified in DB
-    await User.findOneAndUpdate({ email }, { verified: true });
+  if (!record || Number(code) !== record.code) {
+    return res.status(400).json({ success: false, error: "Invalid code" });
+  }
+
+  try {
+    // create user NOW after verification
+    await User.create({
+      name: record.name,
+      email: record.email,
+      password: record.password,
+      verified: true
+    });
+
+    delete verificationCodes[email];
 
     res.json({ success: true });
-  } else {
-    res.status(400).json({ success: false, error: "Invalid code" });
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Server error" });
   }
 });
 
